@@ -537,6 +537,8 @@ export const POST: RequestHandler = async (event) => {
 					enrollment_closes_at: data.enrollmentClosesAt ? new Date(data.enrollmentClosesAt).toISOString() : null,
 					max_enrollments: data.maxEnrollments || null
 				};
+				// Only touch self_paced when the caller sends it (not every caller has the toggle)
+				if (typeof data.selfPaced === 'boolean') updateFields.self_paced = data.selfPaced;
 
 				const { error: updateError } = await supabaseAdmin
 					.from('courses_cohorts')

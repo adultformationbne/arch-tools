@@ -49,7 +49,12 @@ export const load: PageServerLoad = async (event) => {
 	// Only include sessions where reflections are enabled
 	const currentSession = enrollment.current_session ?? 0;
 
-	for (let session = 1; session <= currentSession; session++) {
+	// Self-paced cohorts: every session's question is open from day one
+	const lastOpenSession = enrollment.cohort?.self_paced
+		? Math.max(currentSession, ...Object.keys(questionsBySession).map(Number))
+		: currentSession;
+
+	for (let session = 1; session <= lastOpenSession; session++) {
 		const question = questionsBySession[session];
 		const response = responsesBySession[session];
 

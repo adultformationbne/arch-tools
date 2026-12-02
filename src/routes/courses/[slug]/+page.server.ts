@@ -404,7 +404,8 @@ export const load: PageServerLoad = async (event) => {
 		// Completed cohorts show every session that existed in the snapshot —
 		// there's nothing left to gate, and no way to "advance" further.
 		availableSessions = maxSessionNumber;
-	} else if (userRole === 'admin') {
+	} else if (userRole === 'admin' || enrollment.cohort?.self_paced) {
+		// Self-paced cohorts open every session to participants from day one.
 		availableSessions = maxSessionNumber;
 	} else if (userRole === 'coordinator') {
 		if (coordinatorAccessAhead === 'all') {

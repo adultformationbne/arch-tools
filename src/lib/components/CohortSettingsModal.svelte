@@ -30,6 +30,7 @@
 	let enrollmentOpensAt = $state('');
 	let enrollmentClosesAt = $state('');
 	let maxEnrollments = $state('');
+	let selfPaced = $state(false);
 	let selectedHubIds = $state([]);
 	let saving = $state(false);
 	let deleting = $state(false);
@@ -73,6 +74,7 @@
 			enrollmentOpensAt = cohort.enrollment_opens_at ? cohort.enrollment_opens_at.slice(0, 10) : '';
 			enrollmentClosesAt = cohort.enrollment_closes_at ? cohort.enrollment_closes_at.slice(0, 10) : '';
 			maxEnrollments = cohort.max_enrollments ? String(cohort.max_enrollments) : '';
+			selfPaced = !!cohort.self_paced;
 
 			// Hub assignments (empty = in-person / no hub)
 			selectedHubIds = [...assignedHubIds];
@@ -105,7 +107,8 @@
 					// Dates only: open at the start of the day, close at the end of it (11:59:59pm).
 					enrollmentOpensAt: enrollmentOpensAt ? `${enrollmentOpensAt}T00:00:00` : null,
 					enrollmentClosesAt: enrollmentClosesAt ? `${enrollmentClosesAt}T23:59:59` : null,
-					maxEnrollments: maxEnrollments ? parseInt(maxEnrollments) : null
+					maxEnrollments: maxEnrollments ? parseInt(maxEnrollments) : null,
+					selfPaced
 				})
 			});
 
@@ -531,6 +534,17 @@
 								class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
 							/>
 							<p class="text-xs text-gray-500 mt-1">Cohort-level cap. Leave empty for unlimited.</p>
+						</div>
+
+						<!-- Self-paced -->
+						<div class="mb-3">
+							<label class="flex items-start gap-2 cursor-pointer">
+								<input type="checkbox" bind:checked={selfPaced} class="w-4 h-4 mt-0.5 rounded border-gray-300" />
+								<span class="text-sm font-medium text-gray-700">Self-paced</span>
+							</label>
+							<p class="text-xs text-gray-500 mt-1">
+								Participants can open every session straight away and work at their own pace.
+							</p>
 						</div>
 
 						<!-- Hubs -->

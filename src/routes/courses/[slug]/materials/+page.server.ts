@@ -55,6 +55,9 @@ export const load: PageServerLoad = async (event) => {
 		} else {
 			maxVisibleSession = effectiveSession + coordinatorAccessAhead;
 		}
+	} else if (enrollment.cohort?.self_paced) {
+		// Self-paced cohorts open every session to participants from day one
+		maxVisibleSession = Infinity;
 	} else {
 		// Students see only up to their current session
 		maxVisibleSession = effectiveSession;

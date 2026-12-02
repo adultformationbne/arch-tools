@@ -621,6 +621,7 @@ export type Database = {
           module_id: string
           name: string
           price_cents: number | null
+          self_paced: boolean
           start_date: string
           status: string
           stripe_price_id: string | null
@@ -642,6 +643,7 @@ export type Database = {
           module_id: string
           name: string
           price_cents?: number | null
+          self_paced?: boolean
           start_date: string
           status?: string
           stripe_price_id?: string | null
@@ -663,6 +665,7 @@ export type Database = {
           module_id?: string
           name?: string
           price_cents?: number | null
+          self_paced?: boolean
           start_date?: string
           status?: string
           stripe_price_id?: string | null
