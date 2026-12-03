@@ -88,7 +88,7 @@ async function buildTwoModuleCourse(options?: {
 
 // Every case builds a two-module course from scratch, which is a couple of
 // dozen round trips — well past vitest's 5s default.
-describe('getUserCourseEnrollment', { timeout: 30_000 }, () => {
+describe('getUserCourseEnrollment', () => {
 	beforeAll(async () => {
 		await testHelpers.cleanup();
 	});
@@ -163,7 +163,7 @@ describe('getUserCourseEnrollment', { timeout: 30_000 }, () => {
  * admitted to Module 4 and then served Module 3 — frozen, with the current
  * reflections refusing to save as archived.
  */
-describe('CourseQueries.getEnrollment', { timeout: 30_000 }, () => {
+describe('CourseQueries.getEnrollment', () => {
 	beforeAll(async () => {
 		await testHelpers.cleanup();
 	});
@@ -287,7 +287,7 @@ describe('CourseQueries.getEnrollment', { timeout: 30_000 }, () => {
  * it as a teaching session leaves a finished cohort one session short of
  * "completed", so it still reads as live and keeps its hold on the participant.
  */
-describe('session 0 does not count towards a module\'s length', { timeout: 30_000 }, () => {
+describe('session 0 does not count towards a module\'s length', () => {
 	beforeAll(async () => {
 		await testHelpers.cleanup();
 	});
