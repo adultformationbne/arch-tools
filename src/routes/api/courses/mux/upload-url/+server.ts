@@ -28,6 +28,10 @@ export const POST: RequestHandler = async (event) => {
 			cors_origin: PUBLIC_SITE_URL || '*',
 			new_asset_settings: {
 				playback_policy: ['public'],
+				// Plus quality, kept at up to 1440p so 2K masters aren't cut to Mux's 1080p default.
+				// Both are fixed at upload: changing them later means re-uploading.
+				video_quality: 'plus',
+				max_resolution_tier: '1440p',
 				// Free auto-captions; Mux Player shows them by default. Correct them via the material's captions panel.
 				inputs: [{ generated_subtitles: [{ language_code: 'en', name: 'English (generated)' }] }],
 				// Pass session context - material will be created when upload starts
