@@ -410,6 +410,7 @@
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
+					token,
 					schedule_id: selectedDate.schedule_id,
 					first_reading: editedReadings.first_reading.trim(),
 					psalm: editedReadings.psalm.trim(),

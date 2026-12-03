@@ -4,7 +4,11 @@ import { supabaseAdmin } from '$lib/server/supabase.js';
 /**
  * POST /api/dgr/readings/update
  * Updates the readings for a schedule entry
- * Body: { schedule_id, first_reading, psalm, second_reading, gospel_reading }
+ * Body: { token, schedule_id, first_reading, psalm, second_reading, gospel_reading }
+ *
+ * This sits under the public /api/dgr/readings* prefix (see hooks.server.ts), so it
+ * authenticates itself: `token` must be an active contributor's access token, and
+ * the schedule entry must be assigned to that contributor.
  *
  * Guard against blank overwrites: a blank/missing incoming field does NOT wipe an
  * existing reference. We only overwrite a reading when a non-empty value is posted,
@@ -14,20 +18,41 @@ import { supabaseAdmin } from '$lib/server/supabase.js';
  */
 export async function POST({ request }) {
 	try {
-		const { schedule_id, first_reading, psalm, second_reading, gospel_reading } = await request.json();
+		const { token, schedule_id, first_reading, psalm, second_reading, gospel_reading } =
+			await request.json();
 
 		if (!schedule_id) {
 			return json({ error: 'Schedule ID is required' }, { status: 400 });
 		}
 
-		// Load the current snapshot so blank incoming fields fall back to stored values
+		if (!token) {
+			return json({ error: 'Access token is required' }, { status: 401 });
+		}
+
+		const { data: contributor } = await supabaseAdmin
+			.from('dgr_contributors')
+			.select('id')
+			.eq('access_token', token)
+			.eq('active', true)
+			.maybeSingle();
+
+		if (!contributor) {
+			return json({ error: 'Invalid or expired access token' }, { status: 401 });
+		}
+
+		// Load the current snapshot so blank incoming fields fall back to stored values.
+		// Scoped to the contributor, so a token can only edit its own dates.
 		const { data: existing, error: fetchError } = await supabaseAdmin
 			.from('dgr_schedule')
 			.select('readings_data')
 			.eq('id', schedule_id)
-			.single();
+			.eq('contributor_id', contributor.id)
+			.maybeSingle();
 
 		if (fetchError) throw fetchError;
+		if (!existing) {
+			return json({ error: 'Schedule entry not found' }, { status: 404 });
+		}
 
 		/** @type {{ first_reading?: any, psalm?: any, second_reading?: any, gospel?: any }} */
 		const current = /** @type {any} */ (existing?.readings_data) || {};
