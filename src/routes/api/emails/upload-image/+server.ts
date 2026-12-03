@@ -13,7 +13,7 @@ export const POST = async (event: RequestEvent) => {
 	// Require appropriate module access
 	let user;
 	try {
-		({ user } = await requireAnyModule(event, ['courses.admin', 'courses.manager', 'dgr', 'users']));
+		({ user } = await requireAnyModule(event, ['courses.admin', 'courses.manager', 'dgr', 'platform.admin']));
 	} catch (err) {
 		throw error(403, 'Requires appropriate admin access');
 	}
@@ -175,7 +175,7 @@ export const POST = async (event: RequestEvent) => {
 export const DELETE = async (event: RequestEvent) => {
 	// Require appropriate module access
 	try {
-		await requireAnyModule(event, ['courses.admin', 'courses.manager', 'dgr', 'users']);
+		await requireAnyModule(event, ['courses.admin', 'courses.manager', 'dgr', 'platform.admin']);
 	} catch (err) {
 		throw error(403, 'Requires appropriate admin access');
 	}

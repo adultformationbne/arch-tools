@@ -23,7 +23,7 @@ This is an **invite-only authentication system** where:
 ### For New Users (Pending)
 
 ```
-Admin creates user via /users OR bulk imports course enrollment
+Admin creates user via /settings (Users tab) OR bulk imports course enrollment
   ↓
 Auth account created immediately (auth.users + user_profiles)
   ↓
@@ -70,10 +70,10 @@ User enters OTP → Redirect to dashboard
 
 ## User Creation Methods
 
-### Method 1: Platform Users (`/users` page)
+### Method 1: Platform Users (`/settings` → Users)
 
-**Who:** Platform admins with `users` module
-**Creates:** Users with platform-level modules (users, editor, dgr, courses.admin, etc.)
+**Who:** Platform admins with `platform.admin` module
+**Creates:** Users with platform-level modules (platform.admin, editor, dgr, courses.admin, etc.)
 
 **Process:**
 1. Admin clicks "Add User"
@@ -275,7 +275,7 @@ User enters OTP → Redirect to dashboard
 
 ### `POST /api/admin/users`
 **Purpose:** Create platform user
-**Auth:** Requires `users` module
+**Auth:** Requires `platform.admin` module
 **Creates:** auth.users + user_profiles with specified modules
 
 ### `POST /admin/courses/[slug]/api` (action: upload_csv)
@@ -302,7 +302,7 @@ User enters OTP → Redirect to dashboard
 
 ```typescript
 // Platform-level
-await requireModule(event, 'users');
+await requireModule(event, 'platform.admin');
 await requireModuleLevel(event, 'courses.admin');
 await requireAnyModule(event, ['courses.manager', 'courses.admin']);
 
@@ -397,7 +397,7 @@ The `{{loginLink}}` variable automatically:
 
 ## Admin Experience
 
-### Creating Platform Users (`/users` page)
+### Creating Platform Users (`/settings` → Users)
 
 1. Click "Add User"
 2. Enter email, name, modules
@@ -475,7 +475,7 @@ Users who forget their password use the OTP fallback:
 6. User can change password in `/profile` (if implemented)
 
 **Admin Reset:**
-Admins with `users` module can reset passwords via `/users` page:
+Admins with `platform.admin` module can reset passwords via the `/settings` page:
 - Select user → Click "Reset Password" → Admin sets temporary password
 - User logs in with temporary password and changes it
 

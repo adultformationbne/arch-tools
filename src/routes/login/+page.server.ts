@@ -38,10 +38,10 @@ function isValidCourseSlug(slug: string | null): boolean {
  * Determine redirect path based on user modules
  */
 function getRedirectForModules(modules: string[]): string {
-	if (modules.includes('users')) return '/users';
 	if (modules.includes('editor')) return '/editor';
 	if (modules.includes('dgr')) return '/dgr';
 	if (modules.includes('courses.admin') || modules.includes('courses.manager')) return '/admin/courses';
+	if (modules.includes('platform.admin')) return '/settings';
 	if (modules.includes('courses.participant')) return '/my-courses';
 	return '/profile';
 }

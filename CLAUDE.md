@@ -24,15 +24,15 @@ Two modes: `throw_error` (API routes) or `redirect` (page routes)
 import { requireModule, requireCourseAdmin, requireCourseAccess } from '$lib/server/auth';
 
 // Platform-level auth
-const { user, profile } = await requireModule(event, 'users');
-const { user, profile } = await requireModule(event, 'users', { mode: 'redirect', redirectTo: '/my-courses' });
+const { user, profile } = await requireModule(event, 'platform.admin');
+const { user, profile } = await requireModule(event, 'platform.admin', { mode: 'redirect', redirectTo: '/my-courses' });
 
 // Course-level auth
 const { user, enrollment } = await requireCourseAdmin(event, courseSlug);
 const { user, enrollment } = await requireCourseAccess(event, courseSlug);
 ```
 
-**Platform modules:** `users` (platform admin), `editor`, `dgr`, `courses.participant`, `courses.manager`, `courses.admin`
+**Platform modules:** `platform.admin`, `editor`, `dgr`, `courses.participant`, `courses.manager`, `courses.admin`
 **Course roles:** `admin`, `student`, `coordinator`
 
 ### Notifications
@@ -171,7 +171,7 @@ ORDER BY table_name;
 **Before pushing changes, run tests and validators:**
 
 ```bash
-npm test              # Run all tests (database + API tests, ~90s)
+npm test              # Run all tests (database + API tests, ~6 min; one run at a time)
 npm run validate-api  # Check API endpoint/frontend parameter mismatches
 ```
 

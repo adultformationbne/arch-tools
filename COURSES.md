@@ -802,7 +802,7 @@ The CSV import uses clearer column names to avoid confusion:
 
 ```typescript
 // Platform-level module checks
-await requireModule(event, 'users');                  // Requires 'users' module
+await requireModule(event, 'platform.admin');         // Requires 'platform.admin' module
 await requireModuleLevel(event, 'courses.admin');     // Requires exact 'courses.admin' module
 await requireAnyModule(event, ['courses.manager', 'courses.admin']);
 
@@ -826,10 +826,10 @@ await requireCourseRole(event, courseSlug, ['coordinator']);
 
 ```typescript
 // For page routes
-await requireModule(event, 'users', { mode: 'redirect', redirectTo: '/my-courses' });
+await requireModule(event, 'platform.admin', { mode: 'redirect', redirectTo: '/my-courses' });
 
 // For API routes (default)
-await requireModule(event, 'users');  // Throws error(403)
+await requireModule(event, 'platform.admin');  // Throws error(403)
 ```
 
 ---
