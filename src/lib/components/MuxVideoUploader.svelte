@@ -5,9 +5,14 @@
 	 * Handles video upload to Mux using Direct Upload.
 	 * Shows drop zone immediately - no click to initialize.
 	 * Falls back gracefully if Mux SDK fails to load.
+	 *
+	 * The mux-uploader element does the chunked upload; its own progress bar and status
+	 * text are switched off and replaced with one panel showing the file, bytes sent,
+	 * speed and time remaining. If the component is destroyed mid-upload (e.g. the modal
+	 * is closed) the upload is aborted, so it can never finish later against a reset form.
 	 */
-	import { onMount } from 'svelte';
-	import { Loader2, CheckCircle, AlertCircle, Upload } from '$lib/icons';
+	import { onMount, onDestroy } from 'svelte';
+	import { Loader2, CheckCircle, AlertCircle, Upload, FileText } from '$lib/icons';
 	import { toastError } from '$lib/utils/toast-helpers.js';
 
 	let muxLoaded = $state(false);
@@ -25,7 +30,8 @@
 
 	let {
 		sessionId = null,
-		onUploadStart = (data) => {},
+		onFileSelected = (data) => {},
+		onUploadingChange = (uploading) => {},
 		onProgress = (percent) => {},
 		onUploadComplete = (data) => {},
 		onError = (error) => {},
@@ -36,10 +42,24 @@
 	let uploadId = $state(null);
 	let isLoading = $state(true);
 	let uploadProgress = $state(0);
+	let uploading = $state(false);
+	let paused = $state(false);
 	let uploadComplete = $state(false);
 	/** @type {string | null} */
 	let uploadError = $state(null);
+	/** @type {any} */
 	let uploaderElement = $state(null);
+
+	let file = $state(/** @type {File | null} */ (null));
+	let bytesPerSecond = $state(0);
+	// Recent [time, bytes] samples, used to smooth the speed reading
+	/** @type {Array<[number, number]>} */
+	let samples = [];
+
+	const bytesSent = $derived(file ? Math.min(file.size, (uploadProgress / 100) * file.size) : 0);
+	const secondsLeft = $derived(
+		file && bytesPerSecond > 0 ? Math.max(0, (file.size - bytesSent) / bytesPerSecond) : null
+	);
 
 	// Initialize upload URL immediately when sessionId is available
 	$effect(() => {
@@ -47,6 +67,21 @@
 			initUpload();
 		}
 	});
+
+	onDestroy(() => {
+		if (uploading) {
+			try {
+				uploaderElement?.upload?.abort();
+			} catch (err) {
+				console.warn('Could not abort Mux upload:', err);
+			}
+		}
+	});
+
+	function setUploading(value) {
+		uploading = value;
+		onUploadingChange(value);
+	}
 
 	const initUpload = async () => {
 		if (!sessionId) {
@@ -73,7 +108,6 @@
 			const data = await response.json();
 			uploadUrl = data.uploadUrl;
 			uploadId = data.uploadId;
-			onUploadStart({ uploadId: data.uploadId });
 		} catch (error) {
 			uploadError = error.message;
 			onError(error);
@@ -83,30 +117,80 @@
 		}
 	};
 
-	const handleUploadSuccess = (e) => {
-		uploadComplete = true;
-		uploadProgress = 100;
-		onUploadComplete({ uploadId });
+	const handleUploadStart = (e) => {
+		file = e.detail?.file ?? null;
+		uploadProgress = 0;
+		bytesPerSecond = 0;
+		samples = [[performance.now(), 0]];
+		paused = false;
+		setUploading(true);
+		onFileSelected({ file, uploadId });
 	};
 
 	const handleProgress = (e) => {
-		// mux-uploader reports progress as a decimal (0-1)
-		const percent = Math.round((e.detail || 0) * 100);
+		// mux-uploader reports progress as a percentage (0-100)
+		const percent = Math.min(100, Math.max(0, Number(e.detail) || 0));
 		uploadProgress = percent;
-		onProgress(percent);
+		onProgress(Math.round(percent));
+
+		if (file) {
+			const now = performance.now();
+			samples.push([now, (percent / 100) * file.size]);
+			// Keep ~20s of history for a steady reading
+			while (samples.length > 2 && now - samples[0][0] > 20000) samples.shift();
+			const [t0, b0] = samples[0];
+			const elapsed = (now - t0) / 1000;
+			if (elapsed > 1) bytesPerSecond = (samples[samples.length - 1][1] - b0) / elapsed;
+		}
+	};
+
+	const handleUploadSuccess = () => {
+		uploadComplete = true;
+		uploadProgress = 100;
+		setUploading(false);
+		onUploadComplete({ uploadId, file });
 	};
 
 	const handleError = (e) => {
 		const errorMessage = e.detail?.message || 'Upload failed';
 		uploadError = errorMessage;
+		setUploading(false);
 		onError(new Error(errorMessage));
 		toastError(errorMessage);
 	};
 
+	const togglePause = () => {
+		if (!uploaderElement?.upload) return;
+		uploaderElement.paused = !uploaderElement.paused;
+		paused = uploaderElement.paused;
+		// Restart the speed estimate after a pause
+		samples = [[performance.now(), bytesSent]];
+		bytesPerSecond = 0;
+	};
+
 	const retryInit = () => {
+		// A Mux upload URL can only be used once, so start again with a fresh one
 		uploadError = null;
+		uploadUrl = null;
+		file = null;
+		uploadProgress = 0;
 		initUpload();
 	};
+
+	function formatBytes(bytes) {
+		if (!bytes) return '0 MB';
+		if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+		return `${Math.round(bytes / 1024 ** 2)} MB`;
+	}
+
+	function formatDuration(seconds) {
+		if (seconds == null) return 'estimating…';
+		if (seconds < 60) return 'under a minute left';
+		const mins = Math.round(seconds / 60);
+		if (mins < 60) return `about ${mins} min left`;
+		const h = Math.floor(mins / 60);
+		return `about ${h} h ${mins % 60} min left`;
+	}
 </script>
 
 <div class="mux-uploader-container">
@@ -119,29 +203,11 @@
 				<span class="text-sm text-amber-600">Please try refreshing the page or contact support</span>
 			</div>
 		</div>
-	{:else if !muxLoaded}
-		<!-- Loading Mux SDK -->
+	{:else if !muxLoaded || isLoading}
 		<div class="w-full p-8 border-2 border-dashed border-gray-300 rounded-xl bg-gray-50">
 			<div class="flex flex-col items-center gap-3">
 				<Loader2 size="32" class="animate-spin text-gray-400" />
-				<span class="font-medium text-gray-600">Loading uploader...</span>
-			</div>
-		</div>
-	{:else if isLoading}
-		<!-- Loading upload URL -->
-		<div class="w-full p-8 border-2 border-dashed border-gray-300 rounded-xl bg-gray-50">
-			<div class="flex flex-col items-center gap-3">
-				<Loader2 size="32" class="animate-spin text-amber-500" />
-				<span class="font-medium text-gray-700">Preparing upload...</span>
-			</div>
-		</div>
-	{:else if uploadComplete}
-		<!-- Upload complete -->
-		<div class="w-full p-6 border-2 border-green-300 rounded-xl bg-green-50">
-			<div class="flex flex-col items-center gap-2">
-				<CheckCircle size="28" class="text-green-500" />
-				<span class="font-medium text-green-700">Upload complete!</span>
-				<span class="text-sm text-green-600">Video is now processing...</span>
+				<span class="font-medium text-gray-600">{muxLoaded ? 'Preparing upload…' : 'Loading uploader…'}</span>
 			</div>
 		</div>
 	{:else if uploadError}
@@ -151,6 +217,7 @@
 				<AlertCircle size="28" class="text-red-500" />
 				<span class="font-medium text-red-700">{uploadError}</span>
 				<button
+					type="button"
 					onclick={retryInit}
 					class="mt-2 px-4 py-2 text-sm font-medium text-red-600 hover:text-red-800 underline"
 				>
@@ -159,30 +226,74 @@
 			</div>
 		</div>
 	{:else if uploadUrl}
-		<!-- Mux uploader active - ready for drag and drop -->
 		<div class="w-full">
-			<mux-uploader
-				bind:this={uploaderElement}
-				endpoint={uploadUrl}
-				onsuccess={handleUploadSuccess}
-				onprogress={handleProgress}
-				onerror={handleError}
-				class="w-full"
-			></mux-uploader>
+			<!-- Kept in the DOM for the whole upload; hidden once a file is chosen -->
+			<div class:hidden={!!file}>
+				<mux-uploader
+					bind:this={uploaderElement}
+					endpoint={uploadUrl}
+					no-progress
+					no-status
+					no-retry
+					onuploadstart={handleUploadStart}
+					onsuccess={handleUploadSuccess}
+					onprogress={handleProgress}
+					onuploaderror={handleError}
+					class="w-full"
+				></mux-uploader>
+			</div>
 
-			<!-- Progress indicator (only show during active upload) -->
-			{#if uploadProgress > 0 && uploadProgress < 100}
-				<div class="mt-3">
-					<div class="flex justify-between text-sm text-gray-600 mb-1">
-						<span>Uploading...</span>
-						<span>{uploadProgress}%</span>
+			{#if file}
+				<div class="upload-panel w-full p-4 border border-gray-200 rounded-xl bg-gray-50">
+					<div class="flex items-start gap-3">
+						<div class="flex-shrink-0 mt-0.5">
+							{#if uploadComplete}
+								<CheckCircle size="20" class="text-green-600" />
+							{:else}
+								<FileText size="20" class="text-gray-500" />
+							{/if}
+						</div>
+						<div class="flex-1 min-w-0">
+							<p class="font-medium text-gray-800 truncate" title={file.name}>{file.name}</p>
+							<p class="text-xs text-gray-500 mt-0.5">
+								{#if uploadComplete}
+									Uploaded {formatBytes(file.size)} — saving…
+								{:else if paused}
+									Paused · {formatBytes(bytesSent)} of {formatBytes(file.size)}
+								{:else}
+									Uploading {formatBytes(bytesSent)} of {formatBytes(file.size)}
+									{#if bytesPerSecond > 0}· {formatBytes(bytesPerSecond)}/s{/if}
+									· {formatDuration(secondsLeft)}
+								{/if}
+							</p>
+						</div>
+						<span class="text-sm font-semibold text-gray-700 tabular-nums">{Math.floor(uploadProgress)}%</span>
 					</div>
-					<div class="h-2 bg-gray-200 rounded-full overflow-hidden">
+
+					<div class="mt-3 h-2 bg-gray-200 rounded-full overflow-hidden">
 						<div
-							class="h-full bg-amber-500 transition-all duration-300"
+							class="progress-fill h-full transition-all duration-300"
+							class:is-paused={paused}
 							style="width: {uploadProgress}%"
 						></div>
 					</div>
+
+					{#if !uploadComplete}
+						<div class="flex items-center justify-between mt-3">
+							<p class="text-xs text-gray-500">Keep this window open until the upload finishes.</p>
+							<button
+								type="button"
+								onclick={togglePause}
+								class="text-xs font-medium text-gray-600 hover:text-gray-900 underline"
+							>
+								{paused ? 'Resume' : 'Pause'}
+							</button>
+						</div>
+					{:else}
+						<p class="text-xs text-gray-500 mt-3">
+							Mux will now process the video. You can follow its progress in the materials list.
+						</p>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -197,7 +308,6 @@
 		--uploader-border-radius: 0.75rem;
 		--button-background-color: #c59a6b;
 		--button-hover-background-color: #b08958;
-		--progress-bar-fill-color: #c59a6b;
 	}
 
 	:global(mux-uploader::part(drop-zone)) {
@@ -206,5 +316,13 @@
 
 	:global(mux-uploader::part(file-select-button)) {
 		font-weight: 500;
+	}
+
+	.progress-fill {
+		background: var(--course-accent-light, #c59a6b);
+	}
+
+	.progress-fill.is-paused {
+		background: #9ca3af;
 	}
 </style>

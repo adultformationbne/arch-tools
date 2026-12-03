@@ -16,6 +16,16 @@
 	let savingTiles = $state(false);
 	let loading = $state(true);
 
+	// What is currently saved, so edits that have not been saved yet can be flagged
+	const snapshot = (tiles) =>
+		JSON.stringify(
+			tiles
+				.filter((t) => t.image_url && t.image_url.trim())
+				.map((t) => [t.image_url.trim(), (t.title || '').trim(), (t.link_url || '').trim(), t.starts_at || null, t.expires_at || null])
+		);
+	let savedSnapshot = $state(snapshot([]));
+	const unsavedChanges = $derived(!loading && snapshot(promoTiles) !== savedSnapshot);
+
 	// Published/scheduled WordPress posts from today onward
 	let upcomingPosts = $state([]);
 	let upcomingLoading = $state(false);
@@ -49,6 +59,7 @@
 			} else {
 				promoTiles = [emptyTile(1)];
 			}
+			savedSnapshot = snapshot(promoTiles);
 		} catch (error) {
 			console.error('Failed to load promo tiles:', error);
 			toast.error({
@@ -224,6 +235,7 @@
 			{upcomingPosts}
 			{upcomingLoading}
 			{upcomingError}
+			{unsavedChanges}
 			syncingState={syncing}
 			onSyncPosts={syncPosts}
 			onRefreshUpcoming={loadUpcomingPosts}

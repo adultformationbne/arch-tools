@@ -12,6 +12,8 @@
 		upcomingPosts = [],
 		upcomingLoading = false,
 		upcomingError = null,
+		/** True when the tiles being edited differ from what is saved */
+		unsavedChanges = false,
 		syncingState = false,
 		onSyncPosts = () => {},
 		onRefreshUpcoming = () => {}
@@ -153,6 +155,13 @@
 				{/if}
 			</div>
 		</div>
+
+		{#if unsavedChanges}
+			<p class="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+				You have unsaved tile changes. This list compares posts with the <strong>saved</strong> tiles —
+				click "Save tiles" below, then update the posts here.
+			</p>
+		{/if}
 
 		{#if upcomingError}
 			<p class="text-sm text-red-600">Could not reach WordPress: {upcomingError}</p>
@@ -350,6 +359,9 @@
 				{/if}
 				<span class="text-sm text-gray-400">{tiles.length} of 3 tiles</span>
 			</div>
+			{#if unsavedChanges}
+				<span class="ml-auto mr-3 text-sm font-medium text-amber-700">Unsaved changes</span>
+			{/if}
 			<button
 				onclick={() => onSave(tiles)}
 				disabled={savingState}

@@ -28,6 +28,12 @@
 	// Unsaved changes confirmation
 	let showUnsavedConfirm = $state(false);
 
+	// Mux upload in progress: closing would cancel it, so it needs a confirm
+	let muxUploading = $state(false);
+	// Captured when the file is chosen, so a later form reset or session switch can't change them
+	let muxFileTitle = $state('');
+	let muxSessionId = $state(/** @type {string | null} */ (null));
+
 	// Form state
 	let title = $state('');
 	let url = $state('');
@@ -97,6 +103,9 @@
 		showHubList = false;
 		videoPreviewId = null;
 		saving = false;
+		muxUploading = false;
+		muxFileTitle = '';
+		muxSessionId = null;
 	}
 
 	function selectType(type) {
@@ -111,6 +120,7 @@
 
 	// Check if user has entered any data that would be lost
 	function hasUnsavedChanges() {
+		if (muxUploading) return true;
 		if (step === 'select') return false;
 
 		// Check if any form fields have content
@@ -215,6 +225,8 @@
 
 	// Save the material
 	async function saveMaterial() {
+		// Videos and files are saved by their upload handlers, not the form (e.g. Enter in the title)
+		if (selectedType === 'mux_video' || selectedType === 'upload') return;
 		if (!isFormValid()) return;
 
 		saving = true;
@@ -313,16 +325,33 @@
 		onClose();
 	}
 
+	/** "session_3-final.mp4" -> "session 3 final" */
+	function titleFromFileName(name) {
+		return (name || '')
+			.replace(/\.[^/.]+$/, '')
+			.replace(/[_-]+/g, ' ')
+			.replace(/\s+/g, ' ')
+			.trim();
+	}
+
+	// File chosen: lock in the session and a fallback title before the (possibly long) upload runs
+	function handleMuxFileSelected({ file }) {
+		muxSessionId = sessionId;
+		muxFileTitle = titleFromFileName(file?.name);
+		if (!title.trim() && muxFileTitle) title = muxFileTitle;
+	}
+
 	// Handle Mux video upload complete
 	async function handleMuxUploadComplete({ uploadId }) {
-		const videoTitle = title.trim() || 'Untitled Video';
+		const videoTitle = title.trim() || muxFileTitle || 'Untitled Video';
+		const targetSessionId = muxSessionId || sessionId;
 
 		try {
 			const response = await fetch('/api/courses/module-materials', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					session_id: sessionId,
+					session_id: targetSessionId,
 					type: 'mux_video',
 					title: videoTitle,
 					content: '',
@@ -350,7 +379,7 @@
 				};
 
 				onMaterialAdded(newMaterial);
-				toastSuccess('Video uploaded! Processing will complete shortly.');
+				toastSuccess('Video uploaded — Mux is processing it now.');
 				onClose();
 			} else {
 				const errorData = await response.json();
@@ -390,7 +419,8 @@
 			<button
 				type="button"
 				onclick={goBack}
-				class="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-800 mb-4"
+				disabled={muxUploading}
+				class="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-800 mb-4 disabled:opacity-40 disabled:cursor-not-allowed"
 			>
 				<ArrowLeft size={16} />
 				Back to type selection
@@ -406,7 +436,7 @@
 						id="material-title"
 						type="text"
 						bind:value={title}
-						placeholder={selectedType === 'mux_video' ? 'Defaults to "Untitled Video"' : 'Material title'}
+						placeholder={selectedType === 'mux_video' ? 'Defaults to the file name' : 'Material title'}
 						class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 text-gray-900 bg-white"
 					/>
 				</div>
@@ -455,8 +485,8 @@
 				<!-- Mux Video Upload -->
 				<MuxVideoUploader
 					{sessionId}
-					onUploadStart={({ uploadId }) => {
-					}}
+					onFileSelected={handleMuxFileSelected}
+					onUploadingChange={(v) => (muxUploading = v)}
 					onUploadComplete={handleMuxUploadComplete}
 					onError={(error) => {
 						toastError(`Upload failed: ${error.message}`);
@@ -650,8 +680,13 @@
 	onConfirm={confirmClose}
 	onCancel={cancelClose}
 >
-	<p class="text-gray-800 font-medium">You have unsaved changes</p>
-	<p class="text-sm text-gray-600 mt-2">Are you sure you want to close? Your changes will be lost.</p>
+	{#if muxUploading}
+		<p class="text-gray-800 font-medium">A video is still uploading</p>
+		<p class="text-sm text-gray-600 mt-2">Closing now will cancel the upload. Are you sure?</p>
+	{:else}
+		<p class="text-gray-800 font-medium">You have unsaved changes</p>
+		<p class="text-sm text-gray-600 mt-2">Are you sure you want to close? Your changes will be lost.</p>
+	{/if}
 </ConfirmationModal>
 
 <style>

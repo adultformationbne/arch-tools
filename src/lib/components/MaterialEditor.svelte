@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { Plus, Edit3, Trash2, Save, X, FileText, Video, Link, BookOpen, Upload, FileSpreadsheet, Presentation, Archive, Image, ChevronDown, ChevronRight, Loader2, GripVertical, Lock } from '$lib/icons';
 	import SimplifiedRichTextEditor from './SimplifiedRichTextEditor.svelte';
 	import MuxVideoPlayer from './MuxVideoPlayer.svelte';
@@ -335,7 +335,15 @@
 	// Track which materials are being polled
 	let pollingMaterials = $state(/** @type {Set<string>} */ (new Set()));
 
-	// Auto-poll for processing videos
+	/**
+	 * Live Mux processing detail per material id (from /api/courses/mux/sync; not stored).
+	 * @type {Record<string, { stage: string, percent: number | null, captions: string | null, startedAt: number, stalled?: boolean }>}
+	 */
+	let muxProgress = $state({});
+	let destroyed = false;
+	onDestroy(() => { destroyed = true; });
+
+	// Auto-poll for processing videos (also re-checks any left as "processing" from a past session)
 	$effect(() => {
 		const processingMaterials = materials.filter(
 			m => m.type === 'mux_video' && m.mux_status === 'processing'
@@ -350,12 +358,28 @@
 		}
 	});
 
+	const stopPolling = (materialId) => {
+		pollingMaterials.delete(materialId);
+		pollingMaterials = new Set(pollingMaterials);
+	};
+
+	// Long videos can take well over half an hour, so poll every 5s for the first
+	// 2 minutes, then every 15s, for up to 3 hours before offering a manual re-check.
+	const POLL_FAST_MS = 5000;
+	const POLL_SLOW_MS = 15000;
+	const POLL_FAST_FOR_MS = 2 * 60 * 1000;
+	const POLL_GIVE_UP_MS = 3 * 60 * 60 * 1000;
+
 	const pollMuxStatus = async (materialId) => {
-		let attempts = 0;
-		const maxAttempts = 60;
+		const startedAt = Date.now();
+		muxProgress[materialId] = {
+			...(muxProgress[materialId] ?? { stage: 'waiting', percent: null, captions: null }),
+			startedAt,
+			stalled: false
+		};
 
 		const poll = async () => {
-			attempts++;
+			if (destroyed) return;
 
 			try {
 				const response = await fetch('/api/courses/mux/sync', {
@@ -364,30 +388,38 @@
 					body: JSON.stringify({ material_id: materialId })
 				});
 				if (response.ok) {
-					const { material: updated } = await response.json();
+					const { material: updated, progress } = await response.json();
+					if (progress) {
+						muxProgress[materialId] = { ...muxProgress[materialId], ...progress };
+					}
 					if (updated) {
-						const updatedMaterials = materials.map(m => {
-							if (m.id === materialId) {
-								return {
-									...m,
-									mux_status: updated.mux_status,
-									mux_playback_id: updated.mux_playback_id,
-									mux_asset_id: updated.mux_asset_id
-								};
-							}
-							return m;
-						});
-						onMaterialsChange(updatedMaterials);
+						const current = materials.find(m => m.id === materialId);
+						// Only push a change upwards when something actually changed
+						if (
+							current &&
+							(current.mux_status !== updated.mux_status ||
+								current.mux_playback_id !== updated.mux_playback_id ||
+								current.mux_asset_id !== updated.mux_asset_id)
+						) {
+							onMaterialsChange(materials.map(m =>
+								m.id === materialId
+									? {
+										...m,
+										mux_status: updated.mux_status,
+										mux_playback_id: updated.mux_playback_id,
+										mux_asset_id: updated.mux_asset_id
+									}
+									: m
+							));
+						}
 
 						if (updated.mux_status === 'ready') {
-							toastSuccess('Video is ready!');
-							pollingMaterials.delete(materialId);
-							pollingMaterials = new Set(pollingMaterials);
+							toastSuccess(`"${current?.title ?? 'Video'}" is ready`);
+							stopPolling(materialId);
 							return;
 						} else if (updated.mux_status === 'errored') {
 							toastError('Video processing failed');
-							pollingMaterials.delete(materialId);
-							pollingMaterials = new Set(pollingMaterials);
+							stopPolling(materialId);
 							return;
 						}
 					}
@@ -396,16 +428,59 @@
 				console.error('Failed to poll status:', error);
 			}
 
-			if (attempts < maxAttempts) {
-				setTimeout(poll, 5000);
+			const elapsed = Date.now() - startedAt;
+			if (elapsed < POLL_GIVE_UP_MS) {
+				setTimeout(poll, elapsed < POLL_FAST_FOR_MS ? POLL_FAST_MS : POLL_SLOW_MS);
 			} else {
-				pollingMaterials.delete(materialId);
-				pollingMaterials = new Set(pollingMaterials);
+				muxProgress[materialId] = { ...muxProgress[materialId], stalled: true };
+				stopPolling(materialId);
 			}
 		};
 
 		poll();
 	};
+
+	const recheckMux = (materialId) => {
+		if (!pollingMaterials.has(materialId)) {
+			pollingMaterials.add(materialId);
+			pollingMaterials = new Set(pollingMaterials);
+			pollMuxStatus(materialId);
+		}
+	};
+
+	/** Short, human description of where Mux is up to */
+	const muxStageLabel = (materialId) => {
+		const p = muxProgress[materialId];
+		if (!p) return 'Checking with Mux…';
+		if (p.stalled) return 'Still processing — status not confirmed';
+		if (p.stage === 'transcoding') return p.percent != null ? `Encoding ${p.percent}%` : 'Encoding…';
+		if (p.stage === 'ingesting') return 'Mux is receiving the video…';
+		if (p.stage === 'completed') return 'Finishing up…';
+		return 'Waiting for Mux to start…';
+	};
+
+	/** Overall 0-100 for the bar: receiving = first 5%, encoding fills the rest */
+	const muxOverallPercent = (materialId) => {
+		const p = muxProgress[materialId];
+		if (!p) return 0;
+		if (p.stage === 'completed') return 100;
+		if (p.stage === 'transcoding') return 5 + Math.round(((p.percent ?? 0) / 100) * 95);
+		if (p.stage === 'ingesting') return 3;
+		return 0;
+	};
+
+	const formatElapsed = (startedAt) => {
+		const mins = Math.floor((Date.now() - startedAt) / 60000);
+		return mins < 1 ? 'just now' : `${mins} min`;
+	};
+
+	// Re-render the elapsed time once a minute while anything is processing
+	let clockTick = $state(0);
+	$effect(() => {
+		if (pollingMaterials.size === 0) return;
+		const t = setInterval(() => clockTick++, 30000);
+		return () => clearInterval(t);
+	});
 
 	const handleMaterialAdded = (newMaterial) => {
 		onMaterialsChange([...materials, newMaterial]);
@@ -510,6 +585,9 @@
 								<span use:tooltip={"Shown in previous session"} class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-700">Early</span>
 							{/if}
 						</div>
+						{#if isProcessing}
+							<p class="text-xs text-gray-500 mt-0.5">{muxStageLabel(material.id)}</p>
+						{/if}
 					</div>
 
 					<!-- Actions -->
@@ -757,9 +835,47 @@
 										/>
 									</div>
 								{:else if material.mux_status === 'processing'}
-									<div class="flex items-center gap-3 text-amber-600">
-										<Loader2 size="20" class="animate-spin" />
-										<span>Video is processing...</span>
+									{@const p = muxProgress[material.id]}
+									{@const stageIdx = !p || p.stage === 'waiting' ? 0 : p.stage === 'ingesting' ? 1 : p.stage === 'transcoding' ? 2 : 3}
+									<div class="max-w-2xl p-4 rounded-lg border border-gray-200 bg-white">
+										<div class="flex items-center justify-between text-sm">
+											<span class="font-medium text-gray-800">{muxStageLabel(material.id)}</span>
+											<span class="text-xs text-gray-500">
+												{#key clockTick}{p?.startedAt ? `Checking · ${formatElapsed(p.startedAt)}` : ''}{/key}
+											</span>
+										</div>
+										<div class="mt-2 h-2 bg-gray-200 rounded-full overflow-hidden">
+											<div
+												class="h-full transition-all duration-500"
+												style="width: {muxOverallPercent(material.id)}%; background: var(--course-accent-light, #c59a6b);"
+											></div>
+										</div>
+										<ol class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+											{#each ['Uploaded', 'Received by Mux', 'Encoding', 'Ready to play'] as label, i}
+												<li class="flex items-center gap-1 {i <= stageIdx ? 'text-gray-800' : 'text-gray-400'}">
+													{#if i < stageIdx || i === 0}
+														<span class="text-green-600">✓</span>
+													{:else if i === stageIdx}
+														<Loader2 size="12" class="animate-spin" />
+													{:else}
+														<span>○</span>
+													{/if}
+													{label}
+												</li>
+											{/each}
+										</ol>
+										<p class="mt-3 text-xs text-gray-500">
+											Long videos can take 10–30 minutes. You can leave this page; it carries on in the background and is re-checked when you come back.
+										</p>
+										{#if p?.stalled}
+											<button
+												type="button"
+												onclick={() => recheckMux(material.id)}
+												class="mt-2 text-xs font-medium text-gray-700 underline hover:text-gray-900"
+											>
+												Check again
+											</button>
+										{/if}
 									</div>
 								{:else if material.mux_status === 'errored'}
 									<div class="text-red-600">Video processing failed</div>

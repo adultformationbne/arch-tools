@@ -25,7 +25,7 @@ export const POST: RequestHandler = async (event) => {
 		// Get the material
 		const { data: material, error: fetchError } = await supabaseAdmin
 			.from('courses_materials')
-			.select('id, mux_upload_id, mux_asset_id')
+			.select('id, mux_upload_id, mux_asset_id, mux_playback_id, mux_status')
 			.eq('id', material_id)
 			.single();
 
@@ -34,8 +34,13 @@ export const POST: RequestHandler = async (event) => {
 		}
 
 		let assetId = material.mux_asset_id;
-		let playbackId: string | null = null;
-		let status = 'processing';
+		let playbackId: string | null = material.mux_playback_id ?? null;
+		let status = material.mux_status ?? 'processing';
+		// Live detail for the admin UI; not stored
+		let stage: 'waiting' | 'ingesting' | 'transcoding' | 'completed' | 'errored' = 'waiting';
+		let percent: number | null = null;
+		let captions: string | null = null;
+		let duration: number | null = null;
 
 		// If we don't have an asset_id yet, check the upload
 		if (!assetId && material.mux_upload_id) {
@@ -53,7 +58,20 @@ export const POST: RequestHandler = async (event) => {
 				const asset = await video.assets.retrieve(assetId);
 				status = asset.status === 'ready' ? 'ready' :
 				         asset.status === 'errored' ? 'errored' : 'processing';
-				playbackId = asset.playback_ids?.[0]?.id || null;
+				playbackId = asset.playback_ids?.[0]?.id || playbackId;
+				duration = asset.duration ?? null;
+
+				const progress = (asset as { progress?: { state?: string; progress?: number } }).progress;
+				if (status === 'ready') stage = 'completed';
+				else if (status === 'errored') stage = 'errored';
+				else if (progress?.state === 'transcoding') stage = 'transcoding';
+				else stage = 'ingesting';
+				percent = typeof progress?.progress === 'number' && progress.progress >= 0
+					? Math.round(progress.progress)
+					: null;
+
+				const textTrack = asset.tracks?.find((t) => t.type === 'text');
+				captions = (textTrack as { status?: string } | undefined)?.status ?? null;
 			} catch (e) {
 				console.error('Failed to retrieve asset:', e);
 			}
@@ -81,7 +99,8 @@ export const POST: RequestHandler = async (event) => {
 				mux_asset_id: assetId,
 				mux_playback_id: playbackId,
 				mux_status: status
-			}
+			},
+			progress: { stage, percent, captions, duration }
 		});
 	} catch (error) {
 		console.error('Mux sync failed:', error);
