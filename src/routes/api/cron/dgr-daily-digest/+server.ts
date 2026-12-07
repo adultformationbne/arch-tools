@@ -5,9 +5,18 @@ import { supabaseAdmin } from '$lib/server/supabase.js';
 import { Resend } from 'resend';
 import { getReadingsForEntries } from '$lib/server/dgr-readings.js';
 import { publishDGRToWordPress, type PublishResult } from '$lib/server/dgr-publisher.js';
-import { findGospelReference, cleanGospelText, normalizeScriptureReference } from '$lib/utils/dgr-common.js';
+import { findGospelReference } from '$lib/utils/dgr-common.js';
+import { getGospelText, getSavedGospelTexts, fetchGospelTextFromOremus, saveGospelText, gospelKey } from '$lib/server/gospel-text.js';
 
 const TASK_TYPE = 'dgr_digest';
+
+interface MissingGospelText {
+	date: string;
+	reference: string;
+}
+
+/** How far ahead the digest checks that every date has its gospel text saved. */
+const GOSPEL_TEXT_LOOKAHEAD_DAYS = 14;
 
 interface PublishAttempt {
 	date: string;
@@ -83,6 +92,10 @@ export async function GET({ request, url }: RequestEvent) {
 		// ==========================================
 		const publishResults = await autoPublishApprovedReflections(task.config, brisbaneTime);
 
+		// Dates in the next two weeks whose gospel has no saved text, so someone
+		// can add it well before publish night rather than after.
+		const missingGospelTexts = await findMissingGospelTexts(brisbaneTime);
+
 		// ==========================================
 		// STEP 2: BUILD AND SEND DIGEST EMAIL
 		// ==========================================
@@ -137,6 +150,7 @@ export async function GET({ request, url }: RequestEvent) {
 		// Build email content
 		const emailHtml = buildDigestEmail({
 			publishResults,
+			missingGospelTexts,
 			upcomingEntries: upcomingWithReadings,
 			newPendingItems: newPendingItems || [],
 			existingPendingItems: existingPendingItems || [],
@@ -149,7 +163,9 @@ export async function GET({ request, url }: RequestEvent) {
 		const hasExistingPending = (existingPendingItems?.length || 0) > 0;
 		const hasUpcoming = upcomingWithReadings.length > 0;
 
-		if (!hasPublishResults && !hasNewItems && !hasExistingPending && !hasUpcoming) {
+		const hasMissingGospel = missingGospelTexts.length > 0;
+
+		if (!hasPublishResults && !hasNewItems && !hasExistingPending && !hasUpcoming && !hasMissingGospel) {
 			await updateTaskStatus(task.id, 'skipped', 'No items to report');
 			return json({ success: true, message: 'Nothing to report', skipped: true });
 		}
@@ -168,6 +184,9 @@ export async function GET({ request, url }: RequestEvent) {
 			subject = `DGR Digest: ${failedCount} publish failure${failedCount !== 1 ? 's' : ''} - action required`;
 		} else if (warningCount > 0) {
 			subject = `DGR Digest: ${warningCount} published with warnings - gospel text missing`;
+		} else if (hasMissingGospel) {
+			const n = missingGospelTexts.length;
+			subject = `DGR Digest: gospel text needed for ${n} upcoming date${n !== 1 ? 's' : ''}`;
 		} else if (publishedCount > 0) {
 			subject = `DGR Digest: ${publishedCount} auto-published`;
 		} else if (newCount > 0) {
@@ -208,6 +227,7 @@ export async function GET({ request, url }: RequestEvent) {
 				autoPublished: publishedCount,
 				publishedWithWarnings: warningCount,
 				publishFailed: failedCount,
+				gospelTextMissing: missingGospelTexts.length,
 				newPending: newPendingItems?.length || 0,
 				existingPending: existingPendingItems?.length || 0,
 				upcoming: upcomingEntries?.length || 0
@@ -298,61 +318,10 @@ async function autoPublishApprovedReflections(
 			// Get gospel reference from readings_data (checks gospel, second_reading, combined_sources)
 			const gospelReference = findGospelReference(entry.readings_data, entry.gospel_reference || '');
 
-			// Track if gospel text fetch fails
-			let gospelFullText = '';
-			let gospelWarning: string | undefined;
-
-			if (gospelReference) {
-				// Fetch directly from Oremus (avoids serverless function-to-function hop on Vercel)
-				const maxRetries = 3;
-				const retryDelayMs = 1000;
-				// Dot-separated verse groups ("Matthew 15:1-2.10-14") are an invalid
-				// reference to oremus, which reports that in a 200 — see the scripture route.
-				const encodedPassage = encodeURIComponent(normalizeScriptureReference(gospelReference));
-				const oremusUrl = `https://bible.oremus.org/?version=NRSVAE&passage=${encodedPassage}&vnum=yes&fnote=no&show_ref=no&headings=no`;
-
-				for (let attempt = 1; attempt <= maxRetries; attempt++) {
-					try {
-						const response = await fetch(oremusUrl, {
-							headers: {
-								'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-								'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-								'Accept-Language': 'en-AU,en;q=0.9',
-								'Accept-Encoding': 'gzip, deflate, br',
-								'Connection': 'keep-alive',
-								'Upgrade-Insecure-Requests': '1'
-							}
-						});
-						if (response.ok) {
-							const html = await response.text();
-							const scriptureContent = extractScriptureContent(html);
-							if (scriptureContent) {
-								gospelFullText = cleanGospelText(scriptureContent);
-								if (!gospelFullText || gospelFullText.trim().length === 0) {
-									gospelWarning = `Gospel text empty after parsing (${gospelReference})`;
-								} else {
-									gospelWarning = undefined;
-								}
-								break;
-							} else {
-								gospelWarning = `Oremus returned no extractable content for ${gospelReference}`;
-							}
-						} else {
-							gospelWarning = `Oremus error ${response.status} for ${gospelReference} (attempt ${attempt}/${maxRetries})`;
-						}
-					} catch (err) {
-						const errMsg = err instanceof Error ? err.message : 'Unknown error';
-						gospelWarning = `Failed to fetch gospel text: ${errMsg} (attempt ${attempt}/${maxRetries})`;
-						console.warn(`Could not fetch gospel text for auto-publish (attempt ${attempt}):`, err);
-					}
-
-					if (attempt < maxRetries && gospelWarning) {
-						await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-					}
-				}
-			} else {
-				gospelWarning = 'No gospel reference found in readings data';
-			}
+			// Saved text first; oremus only fills a gap (and its answer is saved).
+			const gospel = await getGospelText(gospelReference);
+			const gospelFullText = gospel.text;
+			const gospelWarning = gospel.text ? undefined : gospel.error;
 
 			// Format author name
 			const contributor = entry.contributor as { name?: string; title?: string } | null;
@@ -429,6 +398,61 @@ async function autoPublishApprovedReflections(
 	return results;
 }
 
+/**
+ * Upcoming dates whose gospel reference has no saved text. Before reporting a
+ * gap, ask oremus once (short timeout, all in parallel) in case it is back;
+ * whatever it returns is saved and drops off the list.
+ */
+async function findMissingGospelTexts(brisbaneTime: Date): Promise<MissingGospelText[]> {
+	try {
+		const today = brisbaneTime.toISOString().split('T')[0];
+		const end = new Date(brisbaneTime);
+		end.setDate(end.getDate() + GOSPEL_TEXT_LOOKAHEAD_DAYS);
+		const endStr = end.toISOString().split('T')[0];
+
+		const { data: entries } = await supabaseAdmin
+			.from('dgr_schedule')
+			.select('id, date, status, readings_data, gospel_reference, liturgical_date')
+			.gte('date', today)
+			.lte('date', endStr)
+			.order('date', { ascending: true });
+
+		if (!entries || entries.length === 0) return [];
+
+		const readingsMap = await getReadingsForEntries(entries);
+		const needed = entries
+			.map((entry) => ({
+				date: entry.date,
+				reference: findGospelReference(
+					readingsMap.get(entry.id)?.readingsData || entry.readings_data,
+					entry.gospel_reference || ''
+				)
+			}))
+			.filter((item) => item.reference);
+
+		const saved = await getSavedGospelTexts(needed.map((item) => item.reference));
+		let missing = needed.filter((item) => !saved.has(gospelKey(item.reference)));
+		if (missing.length === 0) return [];
+
+		const uniqueRefs = [...new Set(missing.map((item) => item.reference))];
+		const fetched = await Promise.all(
+			uniqueRefs.map(async (reference) => {
+				const result = await fetchGospelTextFromOremus(reference, { attempts: 1, timeoutMs: 8000 });
+				if (!result.text) return null;
+				const stored = await saveGospelText(reference, result.text, 'oremus');
+				return stored.success ? gospelKey(reference) : null;
+			})
+		);
+		const filled = new Set(fetched.filter(Boolean));
+		missing = missing.filter((item) => !filled.has(gospelKey(item.reference)));
+
+		return missing;
+	} catch (err) {
+		console.error('Gospel text lookahead failed:', err);
+		return [];
+	}
+}
+
 async function updateTaskStatus(taskId: string, status: string, message: string) {
 	await supabaseAdmin
 		.from('scheduled_tasks')
@@ -443,12 +467,14 @@ async function updateTaskStatus(taskId: string, status: string, message: string)
 
 function buildDigestEmail({
 	publishResults,
+	missingGospelTexts,
 	upcomingEntries,
 	newPendingItems,
 	existingPendingItems,
 	today
 }: {
 	publishResults: PublishAttempt[];
+	missingGospelTexts: MissingGospelText[];
 	upcomingEntries: any[];
 	newPendingItems: any[];
 	existingPendingItems: any[];
@@ -563,6 +589,25 @@ function buildDigestEmail({
 		html += `</table></div>`;
 	}
 
+	if (missingGospelTexts.length > 0) {
+		html += `
+			<div style="background-color: #fffbeb; border-left: 4px solid #f59e0b; padding: 16px; margin-bottom: 24px; border-radius: 4px;">
+				<h3 style="color: #92400e; margin: 0 0 12px 0;">Gospel Text Needed (${missingGospelTexts.length})</h3>
+				<p style="color: #78350f; font-size: 13px; margin-bottom: 12px;">These dates in the next ${GOSPEL_TEXT_LOOKAHEAD_DAYS} days have no saved gospel text, so they would publish without the gospel. Paste the NRSV text under <strong>Edit Readings</strong> for the date in the DGR dashboard.</p>
+				<table style="width: 100%; border-collapse: collapse;">
+		`;
+		for (const item of missingGospelTexts) {
+			html += `
+				<tr>
+					<td style="padding: 8px 0; border-bottom: 1px solid #fde68a;">
+						<strong>${formatDate(item.date)}</strong> - ${item.reference}
+					</td>
+				</tr>
+			`;
+		}
+		html += `</table></div>`;
+	}
+
 	// NEW items section (highlighted)
 	if (newPendingItems.length > 0) {
 		html += `
@@ -644,47 +689,4 @@ function buildDigestEmail({
 	`;
 
 	return html;
-}
-
-/**
- * Extract scripture content from Oremus HTML response.
- * Mirrors the parsing logic in /api/scripture/+server.js
- */
-function extractScriptureContent(html: string): string | null {
-	// Method 1: blockquote
-	if (html.includes('<blockquote>')) {
-		const start = html.indexOf('<blockquote>');
-		const end = html.indexOf('</blockquote>') + 13;
-		if (start !== -1 && end > 13) return html.substring(start, end);
-	}
-	// Method 2: div.bibletext
-	else if (html.includes('class="bibletext"')) {
-		const start = html.indexOf('<div class="bibletext"');
-		const end = html.indexOf('</div>', start) + 6;
-		if (start !== -1 && end > 6) return html.substring(start, end);
-	}
-	// Method 3: div.passage
-	else if (html.includes('<div class="passage">')) {
-		const start = html.indexOf('<div class="passage">');
-		const end = html.indexOf('</div>', start) + 6;
-		if (start !== -1 && end > 6) return html.substring(start, end);
-	}
-	// Method 4: verse number pattern
-	else {
-		const versePattern = /<sup class="verse">/i;
-		if (versePattern.test(html)) {
-			const lines = html.split('\n');
-			const contentLines: string[] = [];
-			let found = false;
-			for (const line of lines) {
-				if (versePattern.test(line) || found) {
-					contentLines.push(line);
-					found = true;
-				}
-				if (line.includes('</body>') || line.includes('<div class="nav">')) break;
-			}
-			if (contentLines.length > 0) return contentLines.join('\n');
-		}
-	}
-	return null;
 }

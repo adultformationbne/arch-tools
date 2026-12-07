@@ -2040,6 +2040,36 @@ export type Database = {
         }
         Relationships: []
       }
+      dgr_gospel_texts: {
+        Row: {
+          created_at: string
+          reference: string
+          reference_key: string
+          source: string
+          text: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          created_at?: string
+          reference: string
+          reference_key: string
+          source: string
+          text: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          created_at?: string
+          reference?: string
+          reference_key?: string
+          source?: string
+          text?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       dgr_promo_tiles: {
         Row: {
           active: boolean | null

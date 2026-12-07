@@ -40,6 +40,14 @@
 		secondReading: '',
 		gospel: ''
 	});
+	// Saved NRSV text for the gospel in the Edit Readings modal. It is stored by
+	// reference, so it applies to every date with that gospel.
+	let gospelText = $state('');
+	let gospelTextOriginal = $state('');
+	let gospelTextLoading = $state(false);
+	/** @type {string | null} */
+	let gospelTextSource = $state(null);
+	let gospelTextLoadedFor = $state('');
 	/** @type {{ open: boolean, entry: any, message: string }} */
 	let sendReminderConfirmModal = $state({ open: false, entry: null, message: '' });
 
@@ -718,6 +726,41 @@
 			secondReading: readingsData.second_reading?.source || '',
 			gospel: readingsData.gospel?.source || entry.gospel_reference || ''
 		};
+		loadGospelText(editReadingsModal.gospel);
+	}
+
+	/** @param {string} reference */
+	async function loadGospelText(reference) {
+		const ref = (reference || '').trim();
+		gospelTextLoadedFor = ref;
+		gospelText = '';
+		gospelTextOriginal = '';
+		gospelTextSource = null;
+		if (!ref) return;
+
+		gospelTextLoading = true;
+		try {
+			const response = await fetch('/api/dgr-admin/schedule', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action: 'get_gospel_text', reference: ref })
+			});
+			const data = await response.json();
+			// Ignore a late answer for a reference the admin has since changed.
+			if (gospelTextLoadedFor !== ref) return;
+			if (data.error) throw new Error(data.error);
+			gospelText = data.text || '';
+			gospelTextOriginal = gospelText;
+			gospelTextSource = data.source;
+		} catch (error) {
+			toast.error({
+				title: 'Could not load gospel text',
+				message: error.message,
+				duration: DURATIONS.medium
+			});
+		} finally {
+			if (gospelTextLoadedFor === ref) gospelTextLoading = false;
+		}
 	}
 
 	function closeEditReadings() {
@@ -729,6 +772,10 @@
 			secondReading: '',
 			gospel: ''
 		};
+		gospelText = '';
+		gospelTextOriginal = '';
+		gospelTextSource = null;
+		gospelTextLoadedFor = '';
 	}
 
 	async function saveReadings() {
@@ -763,7 +810,14 @@
 						psalm: editReadingsModal.psalm.trim(),
 						secondReading: editReadingsModal.secondReading.trim(),
 						gospel: editReadingsModal.gospel.trim()
-					}
+					},
+					// Only send text the admin typed or changed, and only for the
+					// reference it was loaded for.
+					...(gospelText.trim() &&
+					gospelText.trim() !== gospelTextOriginal.trim() &&
+					gospelTextLoadedFor === editReadingsModal.gospel.trim()
+						? { gospelText: gospelText.trim() }
+						: {})
 				})
 			});
 
@@ -1433,6 +1487,48 @@
 					<p class="mt-1.5 text-xs text-gray-500">
 						Gospel reading is required for all dates
 					</p>
+				</div>
+
+				<!-- Gospel text (saved by reference) -->
+				<div>
+					<label for="gospel-text" class="mb-2 block text-sm font-semibold text-gray-700">
+						Gospel text <span class="text-xs font-normal text-gray-500">(NRSV)</span>
+					</label>
+					{#if gospelTextLoading}
+						<p class="text-sm text-gray-500">Loading saved text…</p>
+					{:else if gospelTextLoadedFor !== editReadingsModal.gospel.trim()}
+						<p class="text-sm text-gray-500">
+							The gospel reference has changed.
+							<button
+								type="button"
+								class="font-semibold text-blue-600 hover:underline"
+								onclick={() => loadGospelText(editReadingsModal.gospel)}
+							>
+								Load the text for {editReadingsModal.gospel.trim() || 'it'}
+							</button>
+						</p>
+					{:else}
+						<textarea
+							id="gospel-text"
+							bind:value={gospelText}
+							rows="8"
+							placeholder="Paste the NRSV text of the gospel, without verse numbers or headings"
+							class="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm focus:border-transparent focus:ring-2 focus:ring-blue-500 focus:outline-none"
+						></textarea>
+						<p class="mt-1.5 text-xs text-gray-500">
+							{#if !gospelTextOriginal}
+								<span class="font-semibold text-amber-700">No saved text for this gospel.</span>
+								Without it the reflection publishes without the gospel reading.
+							{:else}
+								Saved from {gospelTextSource === 'manual'
+									? 'an admin'
+									: gospelTextSource === 'oremus'
+										? 'oremus'
+										: 'an earlier published reflection'}.
+							{/if}
+							Saved for {editReadingsModal.gospel.trim()} on every date that uses it.
+						</p>
+					{/if}
 				</div>
 			</div>
 		</div>

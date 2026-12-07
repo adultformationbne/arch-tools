@@ -39,6 +39,48 @@ export interface PublishResult {
 	featuredImageId?: number;
 	message?: string;
 	error?: string;
+	/** True when an existing post for this date was updated instead of a new one created. */
+	updated?: boolean;
+}
+
+function wpAuthHeader(): string {
+	return 'Basic ' + Buffer.from(`${WORDPRESS_USERNAME}:${WORDPRESS_APP_PASSWORD}`).toString('base64');
+}
+
+/**
+ * The DGR post already on WordPress for a date, if any. Publishing again
+ * (Republish, Publish Now after an auto-publish, the manual publisher) used to
+ * create a second post for the same day; updating this one instead keeps one
+ * post per date and its URL. WordPress compares after/before with the post's
+ * local (Brisbane) date, which is the DGR date. Drafts and scheduled posts
+ * count too, so the lookup needs authentication.
+ */
+async function findExistingDGRPost(
+	date: string,
+	categoryId: number
+): Promise<{ id: number; featured_media?: number } | null> {
+	const query = new URLSearchParams({
+		categories: String(categoryId),
+		after: `${date}T00:00:00`,
+		before: `${date}T23:59:59`,
+		status: 'publish,future,draft,pending,private',
+		orderby: 'date',
+		order: 'asc',
+		per_page: '10',
+		_fields: 'id,date,featured_media'
+	});
+	const response = await fetch(`${WORDPRESS_URL}/wp-json/wp/v2/posts?${query}`, {
+		headers: { Authorization: wpAuthHeader() }
+	});
+	if (!response.ok) {
+		throw new Error(`Could not check WordPress for an existing post (${response.status})`);
+	}
+	const posts = (await response.json()) as Array<{ id: number; date: string; featured_media?: number }>;
+	const sameDay = posts.filter((p) => (p.date || '').startsWith(date));
+	if (sameDay.length > 1) {
+		console.warn(`[dgr-publisher] ${sameDay.length} DGR posts on WordPress for ${date}; updating post ${sameDay[0].id}`);
+	}
+	return sameDay[0] || null;
 }
 
 /**
@@ -201,36 +243,52 @@ ${truncatedText}<br><br>
 	const now = new Date();
 	const isScheduled = publishDate > now;
 
-	// Create the WordPress post
-	const wpResponse = await fetch(`${WORDPRESS_URL}/wp-json/wp/v2/posts`, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			Authorization:
-				'Basic ' +
-				Buffer.from(`${WORDPRESS_USERNAME}:${WORDPRESS_APP_PASSWORD}`).toString('base64')
-		},
-		body: JSON.stringify({
-			title: formattedDate,
-			content: content,
-			excerpt: excerpt,
-			status: isScheduled ? 'future' : 'publish',
-			date: publishDate.toISOString(),
-			categories: categoryId ? [categoryId] : [],
-			featured_media: featuredImageId || null,
-			meta: {
-				dgr_title: params.title,
-				dgr_liturgical_date: params.liturgicalDate,
-				dgr_readings: params.readings,
-				dgr_gospel_quote: params.gospelQuote,
-				dgr_gospel_reference: params.gospelReference || '',
-				dgr_gospel_full_text: params.gospelFullText || '',
-				dgr_reflection: params.reflectionText,
-				dgr_author: params.authorName,
-				dgr_formatted_date: formattedDate
-			}
-		})
-	});
+	// Update the post already there for this date, or create one. If the check
+	// itself fails, stop rather than risk a duplicate post.
+	let existingPost: { id: number; featured_media?: number } | null = null;
+	if (categoryId) {
+		try {
+			existingPost = await findExistingDGRPost(params.date, categoryId);
+		} catch (err) {
+			return { success: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	}
+
+	const wpResponse = await fetch(
+		existingPost
+			? `${WORDPRESS_URL}/wp-json/wp/v2/posts/${existingPost.id}`
+			: `${WORDPRESS_URL}/wp-json/wp/v2/posts`,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/json',
+				Authorization:
+					'Basic ' +
+					Buffer.from(`${WORDPRESS_USERNAME}:${WORDPRESS_APP_PASSWORD}`).toString('base64')
+			},
+			body: JSON.stringify({
+				title: formattedDate,
+				content: content,
+				excerpt: excerpt,
+				status: isScheduled ? 'future' : 'publish',
+				date: publishDate.toISOString(),
+				categories: categoryId ? [categoryId] : [],
+				// Keep an existing post's image; a republish should not swap it.
+				featured_media: existingPost?.featured_media || featuredImageId || null,
+				meta: {
+					dgr_title: params.title,
+					dgr_liturgical_date: params.liturgicalDate,
+					dgr_readings: params.readings,
+					dgr_gospel_quote: params.gospelQuote,
+					dgr_gospel_reference: params.gospelReference || '',
+					dgr_gospel_full_text: params.gospelFullText || '',
+					dgr_reflection: params.reflectionText,
+					dgr_author: params.authorName,
+					dgr_formatted_date: formattedDate
+				}
+			})
+		}
+	);
 
 	if (!wpResponse.ok) {
 		const errorText = await wpResponse.text();
@@ -261,6 +319,11 @@ ${truncatedText}<br><br>
 		featuredImage: featuredImageId ? 'Set (random)' : 'Not found',
 		featuredImageUrl: selectedImageUrl || undefined,
 		featuredImageId: featuredImageId,
-		message: isScheduled ? `Scheduled for ${formattedDate}` : `Published for ${formattedDate}`
+		updated: Boolean(existingPost),
+		message: existingPost
+			? `Updated the existing post for ${formattedDate}`
+			: isScheduled
+				? `Scheduled for ${formattedDate}`
+				: `Published for ${formattedDate}`
 	};
 }

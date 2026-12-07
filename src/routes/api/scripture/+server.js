@@ -1,39 +1,10 @@
 import { json, error } from '@sveltejs/kit';
-import { normalizeScriptureReference } from '$lib/utils/dgr-common.js';
-
-/**
- * Pull the scripture out of an oremus page, or return null.
- *
- * Returning null matters more than the extraction does. Oremus answers an
- * unparseable reference with a normal 200 whose body is its own error page, so
- * "we got HTML back" is not evidence of scripture. This used to fall back to
- * returning the whole page with success: true, and the publisher wrote that
- * page — inline JavaScript and all — into the reflection for 4 August 2026.
- *
- * @param {string} html
- * @returns {string | null}
- */
-function extractScripture(html) {
-	if (html.includes('<blockquote>')) {
-		const start = html.indexOf('<blockquote>');
-		const end = html.indexOf('</blockquote>');
-		if (start !== -1 && end > start) return html.substring(start, end + 13);
-	}
-
-	if (html.includes('class="bibletext"')) {
-		const start = html.indexOf('<div class="bibletext"');
-		const end = html.indexOf('</div>', start);
-		if (start !== -1 && end > start) return html.substring(start, end + 6);
-	}
-
-	if (html.includes('<div class="passage">')) {
-		const start = html.indexOf('<div class="passage">');
-		const end = html.indexOf('</div>', start);
-		if (start !== -1 && end > start) return html.substring(start, end + 6);
-	}
-
-	return null;
-}
+import { normalizeScriptureReference, escapeHtml } from '$lib/utils/dgr-common.js';
+import {
+	extractOremusScripture,
+	getSavedGospelText,
+	OREMUS_HEADERS
+} from '$lib/server/gospel-text';
 
 export async function GET({ url }) {
 
@@ -50,6 +21,23 @@ export async function GET({ url }) {
 			throw error(400, 'Passage parameter is required');
 		}
 
+		// Gospel text we have saved (NRSV) is served without asking oremus, which
+		// may be down. It is plain text, so callers get it as one paragraph, without
+		// verse numbers.
+		if (version === 'NRSVAE') {
+			const saved = await getSavedGospelText(passage);
+			if (saved?.text) {
+				return json({
+					passage,
+					normalizedPassage: normalizeScriptureReference(passage),
+					version,
+					content: `<p>${escapeHtml(saved.text)}</p>`,
+					cached: true,
+					success: true
+				});
+			}
+		}
+
 		// Lectionary references such as "Matthew 15:1-2.10-14" separate verse
 		// groups with dots, which oremus rejects. Normalise before asking.
 		const normalizedPassage = normalizeScriptureReference(passage);
@@ -57,15 +45,10 @@ export async function GET({ url }) {
 		const bibleUrl = `https://bible.oremus.org/?version=${version}&passage=${encodedPassage}&vnum=${vnum}&fnote=${fnote}&show_ref=${show_ref}&headings=${headings}`;
 
 
+		// A dead oremus server hangs for over a minute before failing.
 		const response = await fetch(bibleUrl, {
-			headers: {
-				'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-				'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-				'Accept-Language': 'en-AU,en;q=0.9',
-				'Accept-Encoding': 'gzip, deflate, br',
-				'Connection': 'keep-alive',
-				'Upgrade-Insecure-Requests': '1'
-			}
+			headers: OREMUS_HEADERS,
+			signal: AbortSignal.timeout(15_000)
 		});
 
 		if (!response.ok) {
@@ -74,7 +57,7 @@ export async function GET({ url }) {
 
 		const html = await response.text();
 
-		const scriptureContent = extractScripture(html);
+		const scriptureContent = extractOremusScripture(html);
 
 		// No container means oremus did not return a passage — most often because
 		// it could not parse the reference, which it reports in a 200. Failing here

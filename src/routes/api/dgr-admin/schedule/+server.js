@@ -1,6 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { supabaseAdmin } from '$lib/server/supabase.js';
-import { cleanGospelText, findGospelReference, parseReadingsString } from '$lib/utils/dgr-common.js';
+import { findGospelReference, parseReadingsString } from '$lib/utils/dgr-common.js';
+import { requireModule } from '$lib/server/auth';
+import { getGospelText, getSavedGospelText, saveGospelText } from '$lib/server/gospel-text';
 import { getReadingsForEntries, snapshotReadingsOnSubmit } from '$lib/server/dgr-readings.js';
 
 export async function GET({ url, locals }) {
@@ -298,7 +300,8 @@ function calculatePatternDates(pattern, startDate, endDate) {
 	return [...new Set(dates)].sort();
 }
 
-export async function POST({ request, locals, url }) {
+export async function POST(event) {
+	const { request, locals, url } = event;
 	const { user } = await locals.safeGetSession();
 	if (!user) {
 		return json({ error: 'Unauthorized' }, { status: 401 });
@@ -319,7 +322,11 @@ export async function POST({ request, locals, url }) {
 			case 'create_with_status':
 				return await createWithStatus(data);
 			case 'update_readings':
-				return await updateReadings(data);
+				if (data.gospelText !== undefined) await requireModule(event, 'dgr');
+				return await updateReadings({ ...data, userId: user.id });
+			case 'get_gospel_text':
+				await requireModule(event, 'dgr');
+				return await getGospelTextForReference(data);
 			case 'clear_reflection':
 				return await clearReflection(data);
 			case 'send_to_wordpress':
@@ -330,6 +337,10 @@ export async function POST({ request, locals, url }) {
 				return json({ error: 'Invalid action' }, { status: 400 });
 		}
 	} catch (error) {
+		// requireModule() throws a SvelteKit HttpError (403); keep its status.
+		if (error?.status && error?.body?.message) {
+			return json({ error: error.body.message }, { status: error.status });
+		}
 		console.error('Schedule API error:', error);
 		return json({ error: error.message }, { status: 500 });
 	}
@@ -586,8 +597,40 @@ async function createWithStatus({ date, contributorId, status }) {
 	}
 }
 
-async function updateReadings({ scheduleId, readings }) {
+/**
+ * The saved gospel text for a reference, for the Edit Readings box.
+ */
+async function getGospelTextForReference({ reference }) {
+	if (!reference || typeof reference !== 'string') {
+		return json({ error: 'reference is required' }, { status: 400 });
+	}
+	const saved = await getSavedGospelText(reference);
+	return json({
+		success: true,
+		text: saved?.text || '',
+		source: saved?.source || null,
+		updatedAt: saved?.updated_at || null
+	});
+}
+
+async function updateReadings({ scheduleId, readings, gospelText, userId }) {
 	try {
+		// Gospel text pasted by an admin is saved by reference, so every date that
+		// uses this gospel gets it. Check it first so a bad paste saves nothing.
+		const pastedText = typeof gospelText === 'string' ? gospelText.trim() : '';
+		if (pastedText && !readings?.gospel) {
+			return json({ error: 'Enter the gospel reference for this text' }, { status: 400 });
+		}
+		if (pastedText) {
+			const existing = await getSavedGospelText(readings.gospel);
+			if (existing?.text !== pastedText.replace(/\s+/g, ' ')) {
+				const saved = await saveGospelText(readings.gospel, pastedText, 'manual', userId);
+				if (!saved.success) {
+					return json({ error: `Gospel text not saved: ${saved.error}` }, { status: 400 });
+				}
+			}
+		}
+
 		// Build the readings_data JSONB object
 		/** @type {Record<string, any>} */
 		const readingsData = {};
@@ -818,35 +861,10 @@ async function sendToWordPress({ scheduleId, origin, cookie }) {
 		// Track warnings to return to UI
 		const warnings = [];
 
-		// Fetch gospel text by reference if we have one
-		let gospelFullText = '';
-		let gospelFetchError = null;
-		if (gospelReference) {
-			try {
-				const scriptureResponse = await fetch(
-					`${origin}/api/scripture?passage=${encodeURIComponent(gospelReference)}&version=NRSVAE`
-				);
-				if (scriptureResponse.ok) {
-					const scriptureData = await scriptureResponse.json();
-					if (scriptureData.success && scriptureData.content) {
-						// Use cleanGospelText to properly parse - same as dgr/publish
-						gospelFullText = cleanGospelText(scriptureData.content);
-						if (!gospelFullText || gospelFullText.trim().length === 0) {
-							gospelFetchError = 'Scripture API returned empty content';
-						}
-					} else {
-						gospelFetchError = scriptureData.error || 'Scripture API returned no content';
-					}
-				} else {
-					gospelFetchError = `Scripture API returned ${scriptureResponse.status}`;
-				}
-			} catch (err) {
-				gospelFetchError = err.message;
-				console.warn('Could not fetch gospel text:', err.message);
-			}
-		} else {
-			gospelFetchError = 'No gospel reference found in readings data';
-		}
+		// Saved text first; oremus only fills a gap (and its answer is saved).
+		const gospel = await getGospelText(gospelReference);
+		const gospelFullText = gospel.text;
+		const gospelFetchError = gospel.text ? null : gospel.error;
 
 		// Add warning if gospel text couldn't be fetched
 		if (gospelFetchError) {
