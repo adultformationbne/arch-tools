@@ -65,6 +65,29 @@ export function getPatternDescription(pattern: SchedulePattern | null | undefine
 	return 'Manual assignment';
 }
 
+/**
+ * A contributor's rostered day as it reads in a sentence, for the {{schedule_day}} email variable:
+ * "the 4th of each month", "the 16th and 31st of each month", "every Tuesday".
+ * Contributors with no pattern get a phrase that still completes "Your day is ...".
+ */
+export function getScheduleDayText(pattern: SchedulePattern | null | undefined): string {
+	const values = pattern?.values && Array.isArray(pattern.values)
+		? pattern.values
+		: pattern?.value !== undefined && pattern?.value !== null
+			? [pattern.value]
+			: [];
+	const joinList = (items: string[]) =>
+		items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+
+	if (pattern?.type === 'day_of_month' && values.length > 0) {
+		return `the ${joinList(values.map((v) => `${v}${getOrdinalSuffix(v)}`))} of each month`;
+	}
+	if (pattern?.type === 'day_of_week' && values.length > 0) {
+		return `every ${joinList(values.map((v) => DAY_NAMES[v]))}`;
+	}
+	return 'the dates shown on your writing page';
+}
+
 export function formatDate(dateStr: string | null | undefined): string | null {
 	if (!dateStr) return null;
 	const date = new Date(dateStr);
@@ -136,7 +159,7 @@ export function formatReading(reading: string | null | undefined): string {
  * date it is published. The submission deadline — not the publication date —
  * is what reminder emails and the "due soon" list are measured against.
  */
-export const SUBMISSION_LEAD_DAYS = 10;
+export const SUBMISSION_LEAD_DAYS = 7;
 
 /**
  * The submission deadline for a reflection published on `publishDate`.

@@ -8,6 +8,7 @@ import {
 	renderTemplate
 } from '$lib/utils/email-service.js';
 import { generateEmailFromMjml } from '$lib/email/compiler.js';
+import { getScheduleDayText } from '$lib/utils/dgr-helpers';
 
 // DGR branding colors
 const DGR_COLORS = {
@@ -44,7 +45,7 @@ export async function POST({ request, locals }) {
 		// Get contributors
 		const { data: contributors, error: fetchError } = await supabaseAdmin
 			.from('dgr_contributors')
-			.select('id, name, title, email, access_token, welcome_email_sent_at')
+			.select('id, name, title, email, access_token, schedule_pattern, welcome_email_sent_at')
 			.in('id', contributorIds);
 
 		if (fetchError) {
@@ -109,7 +110,8 @@ export async function POST({ request, locals }) {
 				contributor_title: title,
 				contributor_email: contributor.email,
 				write_url: writeUrl,
-				write_url_button: buttonHtml
+				write_url_button: buttonHtml,
+				schedule_day: getScheduleDayText(/** @type {any} */ (contributor.schedule_pattern))
 			};
 
 			// Render template with variables

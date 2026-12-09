@@ -10,7 +10,7 @@
  * @module email/context-config
  */
 
-import { formatContributorName } from '$lib/utils/dgr-helpers';
+import { formatContributorName, getScheduleDayText, type SchedulePattern } from '$lib/utils/dgr-helpers';
 import { createEmailButton } from '$lib/email/email-button';
 
 export type EmailContext = 'course' | 'dgr' | 'platform';
@@ -285,7 +285,8 @@ export const DGR_VARIABLES: EmailVariable[] = [
 	{ name: 'contributor_email', description: 'Contributor email address' },
 	{ name: 'write_url', description: 'Personal writing portal URL' },
 	{ name: 'write_url_button', description: 'Styled button for portal link' },
-	{ name: 'due_date', description: 'Formatted submission deadline (10 days before publication)', contextDependent: true },
+	{ name: 'schedule_day', description: 'Rostered day, e.g. "the 4th of each month"' },
+	{ name: 'due_date', description: 'Formatted submission deadline (7 days before publication)', contextDependent: true },
 	{ name: 'due_date_text', description: 'Relative deadline text, e.g. "in 3 days", "4 days overdue"', contextDependent: true },
 	{ name: 'due_status', description: 'Deadline status phrase, e.g. "due in 3 days", "4 days overdue"', contextDependent: true },
 	{ name: 'publish_date', description: 'Formatted date the reflection is published', contextDependent: true },
@@ -330,12 +331,13 @@ const dgrContext: EmailContextConfig = {
 			contributor_email: (raw.email as string) || '',
 			write_url: writeUrl,
 			write_url_button: writeUrlButton,
+			schedule_day: getScheduleDayText(raw.schedule_pattern as SchedulePattern | null),
 			// Context-dependent vars use sample values in test mode
 			due_date: 'Monday, 5 January 2025',
 			due_date_text: 'tomorrow',
 			due_status: 'due tomorrow',
 			publish_date: 'Thursday, 15 January 2025',
-			submission_lead_days: '10',
+			submission_lead_days: '7',
 			liturgical_date: 'Second Sunday in Ordinary Time',
 			gospel_reference: 'John 2:1-11'
 		};
@@ -351,11 +353,12 @@ const dgrContext: EmailContextConfig = {
 			contributor_email: 'jane.doe@example.com',
 			write_url: 'https://example.com/dgr/write/sample123',
 			write_url_button: createEmailButton('Write Your Reflection', 'https://example.com/dgr/write/sample123', '#009199'),
+			schedule_day: 'the 4th of each month',
 			due_date: 'Monday, 5 January 2025',
 			due_date_text: 'tomorrow',
 			due_status: 'due tomorrow',
 			publish_date: 'Thursday, 15 January 2025',
-			submission_lead_days: '10',
+			submission_lead_days: '7',
 			liturgical_date: 'Second Sunday in Ordinary Time',
 			gospel_reference: 'John 2:1-11'
 		}

@@ -20,6 +20,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { sendEmail, renderTemplate } from '$lib/utils/email-service.js';
 import { createEmailButton } from '$lib/email/email-button';
+import { getScheduleDayText } from '$lib/utils/dgr-helpers';
 import { generateEmailFromMjml } from '$lib/email/compiler.js';
 import { supabaseAdmin } from '$lib/server/supabase.js';
 import { RESEND_API_KEY } from '$env/static/private';
@@ -59,11 +60,12 @@ const SAMPLE_DATA: Record<EmailContext, Record<string, string>> = {
 		contributor_email: 'jane.doe@example.com',
 		write_url: 'https://example.com/dgr/write/sample123',
 		write_url_button: createEmailButton('Write Your Reflection', 'https://example.com/dgr/write/sample123', '#009199'),
+		schedule_day: 'the 4th of each month',
 		due_date: 'Monday, 5 January 2025',
 		due_date_text: 'tomorrow',
 		due_status: 'due tomorrow',
 		publish_date: 'Thursday, 15 January 2025',
-		submission_lead_days: '10',
+		submission_lead_days: '7',
 		liturgical_date: 'Second Sunday in Ordinary Time',
 		gospel_reference: 'John 2:1-11'
 	},
@@ -338,12 +340,13 @@ async function fetchDgrRecipientVariables(
 		contributor_email: contributor.email || '',
 		write_url: writeUrl,
 		write_url_button: createEmailButton('Write Your Reflection', writeUrl, '#009199'),
+		schedule_day: getScheduleDayText(contributor.schedule_pattern as any),
 		// Context-dependent vars - use sample values
 		due_date: 'Monday, 5 January 2025',
 		due_date_text: 'tomorrow',
 		due_status: 'due tomorrow',
 		publish_date: 'Thursday, 15 January 2025',
-		submission_lead_days: '10',
+		submission_lead_days: '7',
 		liturgical_date: 'Second Sunday in Ordinary Time',
 		gospel_reference: 'John 2:1-11'
 	};

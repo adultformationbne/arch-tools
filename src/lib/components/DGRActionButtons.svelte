@@ -1,12 +1,14 @@
 <script>
-	import { Plus, Upload, Send, Settings, Loader2 } from '$lib/icons';
+	import { Plus, Upload, Send, Settings, Loader2, Users } from '$lib/icons';
 
 	let {
 		isSending = false,
 		unwelcomedCount = 0,
+		activeCount = 0,
 		onToggleForm = () => {},
 		onShowImport = () => {},
-		onBulkWelcome = () => {}
+		onBulkWelcome = () => {},
+		onEmailWholeTeam = () => {}
 	} = $props();
 </script>
 
@@ -60,6 +62,20 @@
 					All sent
 				{/if}
 			</p>
+		</div>
+	</button>
+
+	<button
+		onclick={() => onEmailWholeTeam()}
+		disabled={isSending || activeCount === 0}
+		class="flex flex-1 min-w-[200px] items-center gap-3 rounded-lg bg-white p-4 shadow-sm hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+	>
+		<div class="flex h-10 w-10 items-center justify-center rounded-full bg-teal-100">
+			<Users class="h-5 w-5 text-teal-600" />
+		</div>
+		<div class="text-left">
+			<h2 class="font-semibold text-gray-900">Email Whole Team</h2>
+			<p class="text-sm text-gray-500">Resend welcome to all {activeCount} active</p>
 		</div>
 	</button>
 

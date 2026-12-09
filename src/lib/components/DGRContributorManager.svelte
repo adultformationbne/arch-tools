@@ -31,6 +31,7 @@
 	let sendingWelcomeIds = $state(new Set());
 	let showBulkWelcomeConfirm = $state(false);
 	let selectedForWelcome = $state([]);
+	let bulkIsWholeTeam = $state(false);
 	let showSingleWelcomeConfirm = $state(false);
 	/** @type {Contributor | null} */
 	let singleWelcomeTarget = $state(null);
@@ -51,6 +52,7 @@
 	let unwelcomedCount = $derived(
 		regularContributors.filter(c => c.active && c.access_token && !c.welcome_email_sent_at).length
 	);
+	let wholeTeam = $derived(regularContributors.filter(c => c.active && c.access_token && c.email));
 	let welcomedCount = $derived(regularContributors.filter(c => c.welcome_email_sent_at).length);
 	let visitedCount = $derived(regularContributors.filter(c => c.last_visited_at).length);
 	let needsFollowUpCount = $derived(regularContributors.filter(c => needsFollowUp(c)).length);
@@ -168,6 +170,7 @@
 			showBulkWelcomeConfirm = false;
 			showSingleWelcomeConfirm = false;
 			selectedForWelcome = [];
+			bulkIsWholeTeam = false;
 			singleWelcomeTarget = null;
 			isResend = false;
 		}
@@ -191,7 +194,15 @@
 		}
 	}
 
+	function handleEmailWholeTeamClick() {
+		selectedForWelcome = wholeTeam.map(c => c.id);
+		if (selectedForWelcome.length === 0) return;
+		bulkIsWholeTeam = true;
+		showBulkWelcomeConfirm = true;
+	}
+
 	function handleBulkWelcomeClick() {
+		bulkIsWholeTeam = false;
 		selectedForWelcome = contributors
 			.filter(c => !c.is_guest && c.active && c.access_token && !c.welcome_email_sent_at)
 			.map(c => c.id);
@@ -255,7 +266,9 @@
 		{unwelcomedCount}
 		onToggleForm={() => formExpanded = !formExpanded}
 		onShowImport={() => showImportModal = true}
+		activeCount={wholeTeam.length}
 		onBulkWelcome={handleBulkWelcomeClick}
+		onEmailWholeTeam={handleEmailWholeTeamClick}
 	/>
 
 	<DGRContributorStats
@@ -328,14 +341,20 @@
 <ConfirmationModal
 	show={showBulkWelcomeConfirm}
 	onConfirm={confirmBulkWelcome}
-	onCancel={() => { showBulkWelcomeConfirm = false; selectedForWelcome = []; }}
+	onCancel={() => { showBulkWelcomeConfirm = false; selectedForWelcome = []; bulkIsWholeTeam = false; }}
 	confirmText={isSending ? 'Sending...' : 'Send Emails'}
 	confirmDisabled={isSending}
-	title="Send Welcome Emails"
+	title={bulkIsWholeTeam ? 'Email Whole Team' : 'Send Welcome Emails'}
 >
-	<p class="text-gray-600">
-		This will send welcome emails to <strong>{selectedForWelcome.length}</strong> contributor{selectedForWelcome.length !== 1 ? 's' : ''} who haven't received one yet.
-	</p>
+	{#if bulkIsWholeTeam}
+		<p class="text-gray-600">
+			This will send the current welcome email to <strong>all {selectedForWelcome.length}</strong> active contributors, including those who have already received one.
+		</p>
+	{:else}
+		<p class="text-gray-600">
+			This will send welcome emails to <strong>{selectedForWelcome.length}</strong> contributor{selectedForWelcome.length !== 1 ? 's' : ''} who haven't received one yet.
+		</p>
+	{/if}
 	<p class="mt-2 text-sm text-gray-500">
 		Each email includes their personal link to view assigned dates and submit reflections.
 	</p>
